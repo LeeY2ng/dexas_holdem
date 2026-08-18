@@ -28,7 +28,7 @@ CATEGORY_NAMES = {
     FULL_HOUSE: "Full House",
     FLUSH: "Flush",
     STRAIGHT: "Straight",
-    TRIPS: "Three of a Kind",
+    TRIPS: "Trip",
     TWO_PAIR: "Two Pair",
     PAIR: "One Pair",
     HIGH_CARD: "High Card",
@@ -57,7 +57,7 @@ def evaluate(cards: list[int]) -> Eval:
     - High Card / Flush: (5 ranks desc)
     - One Pair: (pair rank, 3 kickers desc)
     - Two Pair: (high pair, low pair, kicker)
-    - Three of a Kind: (trip rank, 2 kickers desc)
+    - Trip: (trip rank, 2 kickers desc)
     - Straight / Straight Flush: (top rank,)
     - Full House: (trip rank, pair rank)
     - Four of a Kind: (quad rank, kicker)
