@@ -1,13 +1,27 @@
-"""v0.1 plain-text table UI: state rendering + player input parsing.
+"""Plain-text table UI: state rendering + player input.
 
-The rendering was replaced by Rich in v0.2; the input parser stays the same.
+Interactive terminals use an arrow-key menu (Left/Right to select, Enter to
+confirm, q to quit; raising opens a numeric input popup). Non-interactive
+(piped) input falls back to the plain-text parser below so tests, recording
+and scripting keep working unchanged.
 """
 
 from __future__ import annotations
 
+import select
+import sys
+
 from ..core.cards import cards_str
 from ..core.engine import STREET_NAMES
 from ..core.evaluator import hand_name
+
+try:
+    import termios
+    import tty
+
+    _HAS_TTY = True
+except ImportError:  # pragma: no cover - non-Unix
+    _HAS_TTY = False
 
 
 def show_hand_header(hand, hand_no: int) -> None:
@@ -88,7 +102,15 @@ def parse_input(text: str, legal) -> tuple:
 
 
 def human_decision(idx: int, legal, hand) -> tuple:
-    """Gets the player's action interactively (retries on invalid input)."""
+    """Gets the player's action: arrow-key menu widget on a terminal, plain input otherwise."""
+    p = hand.players[idx]
+    if _HAS_TTY and sys.stdin.isatty():
+        return ActionMenu(idx, legal, hand, p).run()
+    return _text_decision(idx, legal, hand)
+
+
+def _text_decision(idx: int, legal, hand) -> tuple:
+    """Non-interactive: plain text input with the legacy parser (pipes/tests)."""
     p = hand.players[idx]
     from ..core.cards import cards_str
 
@@ -103,3 +125,170 @@ def human_decision(idx: int, legal, hand) -> tuple:
             return parse_input(text, legal)
         except ValueError as e:
             print(f"    invalid input: {e}")
+
+
+# ---------- interactive menu (arrow keys) ----------
+
+def _get_key() -> str:
+    """Reads one key from stdin in raw mode; returns a name or a single char.
+
+    Uses unbuffered os.read: a buffered file object would pre-read the arrow
+    sequence tail into its own buffer, hiding it from the follow-up reads.
+    """
+    import fcntl
+    import os
+
+    fd = sys.stdin.fileno()
+    old = termios.tcgetattr(fd)
+    try:
+        tty.setraw(fd)
+        ch = os.read(fd, 1).decode()
+        if ch == "\x1b":
+            # Arrow keys arrive as ESC [ A/B/C/D in one burst, so the tail is
+            # already queued. Read it non-blocking: if nothing is there it was
+            # a lone Esc and must not swallow the next key.
+            flags = fcntl.fcntl(fd, fcntl.F_GETFL)
+            fcntl.fcntl(fd, fcntl.F_SETFL, flags | os.O_NONBLOCK)
+            try:
+                seq = ""
+                for _ in range(2):
+                    try:
+                        seq += os.read(fd, 1).decode()
+                    except (BlockingIOError, OSError):
+                        break
+            finally:
+                fcntl.fcntl(fd, fcntl.F_SETFL, flags)
+            if seq == "[A":
+                return "UP"
+            if seq == "[B":
+                return "DOWN"
+            if seq == "[C":
+                return "RIGHT"
+            if seq == "[D":
+                return "LEFT"
+            return "ESC"
+        if ch in ("\r", "\n"):
+            return "ENTER"
+        if ch in ("\x7f", "\b"):
+            return "BACKSPACE"
+        return ch
+    finally:
+        termios.tcsetattr(fd, termios.TCSADRAIN, old)
+
+
+def _render_line(text: str, show_cursor: bool = False) -> None:
+    """Overwrites the current terminal line with `text` (no newline).
+
+    Hides the terminal cursor while the menu is shown, and shows it (blinking)
+    while the amount popup is being typed.
+    """
+    sys.stdout.write("\x1b[?25" + ("h" if show_cursor else "l"))  # show/hide cursor
+    sys.stdout.write("\r\x1b[2K" + text)
+    sys.stdout.flush()
+
+
+def _restore_cursor() -> None:
+    sys.stdout.write("\x1b[?25h")
+    sys.stdout.flush()
+
+
+class ActionMenu:
+    """A single-line interactive widget for choosing an action.
+
+    TUI principle: the terminal is a shared grid; a widget owns a region and
+    updates it by moving the cursor to the region and overwriting the line
+    (carriage return + clear-line), never by printing new lines. The action
+    menu and the raise amount popup share the same line, so opening the popup
+    overwrites the menu in place and cancelling it restores the menu on the
+    very same line — it never jumps to the next line.
+    """
+
+    def __init__(self, idx: int, legal, hand, p) -> None:
+        self.idx = idx
+        self.legal = legal
+        self.hand = hand
+        self.p = p
+        self.options: list[tuple[str, str]] = []
+        if legal.can_fold:
+            self.options.append(("fold", "fold"))
+        if legal.can_check:
+            self.options.append(("check", "check"))
+        if legal.to_call > 0:
+            self.options.append(("call", f"call {legal.to_call}"))
+        if legal.can_raise:
+            self.options.append(("raise", f"raise {legal.min_raise_to}~{legal.max_raise_to}"))
+        if legal.all_in_amount > 0:
+            self.options.append(("all_in", f"all-in {legal.all_in_amount}"))
+
+    def run(self) -> tuple:
+        if not self.options:
+            raise SystemExit(0)
+        default = next(
+            (i for i, (k, _) in enumerate(self.options) if k in ("check", "call")), 0
+        )
+        sel = default
+        while True:
+            self._draw_menu(sel)
+            key = _get_key()
+            if key == "LEFT":
+                sel = (sel - 1) % len(self.options)
+            elif key == "RIGHT":
+                sel = (sel + 1) % len(self.options)
+            elif key == "ENTER":
+                kind = self.options[sel][0]
+                if kind == "raise":
+                    # The popup overwrites the same line (no newline), so
+                    # cancelling restores the menu in place.
+                    amount = self._amount_popup()
+                    if amount is None:
+                        continue
+                    return ("raise_to", amount)
+                return (kind,)
+            elif key in ("q", "Q"):
+                _restore_cursor()
+                print()
+                raise SystemExit(0)
+
+    def _draw_menu(self, sel: int) -> None:
+        line = "  ".join(
+            f"\x1b[7m{label}\x1b[0m" if i == sel else label
+            for i, (_, label) in enumerate(self.options)
+        )
+        _render_line(line)
+
+    def _amount_popup(self) -> int | None:
+        """Numeric popup on the same line: digits, backspace, Enter, Esc."""
+        text = ""
+        msg = ""
+        base = "raise to: ["
+        while True:
+            if msg:
+                _render_line(f"{base}{text}_]   {msg}", show_cursor=True)
+            else:
+                _render_line(
+                    f"{base}{text}_]   (min {self.legal.min_raise_to} ~ "
+                    f"max {self.legal.max_raise_to})",
+                    show_cursor=True,
+                )
+            # place the blinking cursor right after the typed text (on the "_")
+            sys.stdout.write(f"\x1b[{len(base) + len(text) + 1}G")
+            sys.stdout.flush()
+            key = _get_key()
+            if key in "0123456789":
+                if len(text) < 9:
+                    text += key
+                msg = ""
+            elif key == "BACKSPACE":
+                text = text[:-1]
+                msg = ""
+            elif key == "ENTER":
+                try:
+                    value = int(text) if text else -1
+                except ValueError:
+                    value = -1
+                if self.legal.min_raise_to <= value <= self.legal.max_raise_to:
+                    return value
+                msg = f"invalid: must be {self.legal.min_raise_to}~{self.legal.max_raise_to}"
+                text = ""
+            elif key == "ESC":
+                return None  # cancel: the menu loop redraws the options on this line
