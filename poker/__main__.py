@@ -46,6 +46,25 @@ def main(argv: list[str] | None = None) -> int:
     cfg_p.add_argument("--init", nargs="?", const="config.json", metavar="PATH",
                        help="write a sample config file")
 
+    serve_p = sub.add_parser("serve", help="host a remote-play server (authoritative)")
+    serve_p.add_argument("--port", type=int, default=8080)
+    serve_p.add_argument("--bind", default="0.0.0.0")
+    serve_p.add_argument("--token", default=None, help="join token (recommended)")
+    serve_p.add_argument("--players", type=int, default=2, help="total players 2~9")
+    serve_p.add_argument("--ai", type=int, default=0, help="AI seats among players")
+    serve_p.add_argument("--sb", type=int, default=1)
+    serve_p.add_argument("--bb", type=int, default=2)
+    serve_p.add_argument("--stack", type=int, default=200)
+    serve_p.add_argument("--difficulty", default="medium",
+                         choices=["easy", "medium", "hard"])
+    serve_p.add_argument("--seed", type=int, default=None)
+
+    conn_p = sub.add_parser("connect", help="play remotely against a server")
+    conn_p.add_argument("host", help="server address (host or host:port)")
+    conn_p.add_argument("--port", type=int, default=8080)
+    conn_p.add_argument("--name", default="Player")
+    conn_p.add_argument("--token", default=None)
+
     args = parser.parse_args(argv)
 
     if args.command == "play":
@@ -87,6 +106,22 @@ def main(argv: list[str] | None = None) -> int:
             init_config(args.init)
         else:
             show_config(args.config)
+    elif args.command == "serve":
+        from .commands.serve import serve
+
+        serve(port=args.port, bind=args.bind, token=args.token,
+              num_players=args.players, ai_count=args.ai,
+              small_blind=args.sb, big_blind=args.bb, starting_stack=args.stack,
+              difficulty=args.difficulty, seed=args.seed)
+    elif args.command == "connect":
+        from .commands.connect import connect
+
+        host = args.host
+        port = args.port
+        if ":" in host and not host.startswith("["):
+            host, _, port_s = host.rpartition(":")
+            port = int(port_s)
+        return connect(host, port, args.name, args.token)
     return 0
 
 

@@ -9,6 +9,7 @@
 | 功能 | 说明 |
 |---|---|
 | 与 AI 打对局 | 完整下注流程（翻牌前/翻牌/转牌/河牌）、底池与边池、全下、摊牌结算 |
+| **远程联机** | `poker serve` 主机 + `poker connect` 客户端，服务器权威，可 AI 混桌（配合 tailscale/局域网） |
 | AI 对手 | 三档难度（easy / medium / hard），风格参数化（松紧/激进/诈唬/弃牌倾向）+ 位置意识 |
 | 实时胜率 HUD | 打牌时左侧牌桌实时显示你的胜率/平局率/落后率 |
 | 胜率计算器 | 手牌 vs 精确牌 / 范围 / 随机，支持部分公共牌，毫秒级出结果 |
@@ -136,6 +137,31 @@ python3 -m poker config --init
 ```
 
 默认逐手回放（回车继续），`--all` 一次显示全部。
+
+### `poker serve` / `poker connect` — 远程联机
+
+服务器权威：引擎和筹码都在主机上跑，客户端只发送行动、渲染牌桌。
+
+```
+用法（主机）:  poker serve [--port 8080] [--bind 0.0.0.0] [--token SECRET]
+                        [--players N] [--ai K] [--sb N] [--bb N] [--stack N]
+                        [--difficulty easy|medium|hard] [--seed N]
+用法（客户端）: poker connect HOST[:PORT] [--name NAME] [--token SECRET]
+```
+
+```bash
+# 主机（局域网 / tailscale）
+python3 -m poker serve --port 8080 --token secret --players 4 --ai 2
+
+# 朋友（同一 WiFi 或 tailscale 网络）
+python3 -m poker connect 192.168.1.10:8080 --name Alice --token secret
+python3 -m poker connect 100.64.0.1:8080    --name Bob   --token secret
+```
+
+- **跨网络推荐 tailscale**：双方安装并登录同一账号，用虚拟 IP 直接连接（免费、加密、不暴露公网）
+- `--token` 必须启用：防止陌生人接入
+- `--ai K` 让部分座位由 AI 填充，其余座位等待远程玩家（全部连上后开局）
+- 断线玩家自动弃牌，游戏继续
 
 ### `poker config` — 配置
 
