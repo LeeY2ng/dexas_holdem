@@ -1,10 +1,13 @@
-"""AI opponents: parameterized styles + position awareness + difficulties (v0.2).
+"""AI opponents: parameterized styles + position awareness + difficulties.
 
 - BotStyle: tightness (how often to enter pots), aggression, bluff frequency,
   fold-to-raise tendency
 - Difficulty presets: easy / medium / hard, each a set of style parameters
 - Preflop: starting-hand tiering (tier 0~4) + position decides whether to enter/raise
 - Postflop: on-the-fly Monte Carlo equity vs pot odds
+
+All strategy knobs live in the named constants below (or in BotStyle) so the
+behavior can be tuned without hunting through the logic.
 """
 
 from __future__ import annotations
@@ -14,7 +17,43 @@ from dataclasses import dataclass
 
 from ..core.equity import monte_carlo
 
-# ---------- starting-hand tiers ----------
+# ================= strategy constants =================
+
+# --- preflop pair tier boundaries (rank values) ---
+PAIR_PREMIUM_MIN_RANK = 9    # JJ+ are tier 4
+PAIR_STRONG_RANK = 8         # TT is tier 3
+PAIR_PLAYABLE_MIN_RANK = 4   # 66-99 are tier 2
+
+# --- playability (whether to enter a pot) ---
+OPEN_THRESHOLD_BASE = 1.2        # base tier threshold before tightness
+OPEN_TIGHTNESS_WEIGHT = 1.2      # how much tightness raises the threshold
+POSITION_LATE_BONUS = 0.5        # threshold discount for late position (pos > 0.5)
+TIER_MARGIN = 0.5                # margin added to tier when comparing to the threshold
+
+# --- preflop action probabilities ---
+PREMIUM_RAISE_PROB = 0.95        # tier-4 hands raise with this probability
+AGGRESSION_RAISE_SCALE = 0.5     # non-premium open-raise prob = aggression * this
+BLUFF_CALL_PROB_SCALE = 0.5      # bluff-call prob when unplayable = bluff * this
+FOLD_MARGINAL_WEAK = 0.7         # fold prob weight for tier < 3 facing a bet
+FOLD_MARGINAL_STRONG = 0.2       # fold prob weight for tier 3 facing a bet
+THREE_BET_STRONG_SCALE = 0.6     # tier-3 3-bet prob = aggression * this
+
+# --- bet sizing (fractions of the pot) ---
+BET_POT_MIN = 0.5                # lowest bet size: 0.5x pot
+BET_POT_RANDOM = 0.5             # random extra: 0..0.5x pot
+AGGRESSIVE_BET_EXTRA = 0.5       # extra 0..0.5x pot for aggressive styles
+
+# --- postflop thresholds ---
+VALUE_THRESHOLD_BASE = 0.52      # value-bet equity base
+VALUE_AGGRESSION_WEIGHT = 0.25   # value threshold shrinks with aggression
+SEMI_BLUFF_MIN_EQUITY = 0.38     # semi-bluff / c-bet equity floor
+SEMI_BLUFF_PROB_SCALE = 0.5      # semi-bluff prob = aggression * this
+RAISE_EQUITY_EDGE = 0.28         # equity must exceed pot odds by this to raise
+CALL_POT_ODDS_MARGIN = 0.05      # call if equity >= pot odds - this
+BLUFF_CALL_POSTFLOP = 0.3        # bluff-call prob facing a bet = bluff * this
+
+
+# ================= starting-hand tiers =================
 
 _SUITED_TIER4 = frozenset({(12, 11)})  # AKs
 _SUITED_TIER3 = frozenset({(12, 10), (11, 10)})  # AQs KQs
@@ -36,11 +75,11 @@ def preflop_tier(c1: int, c2: int) -> int:
 
     r1, r2 = rank_of(c1), rank_of(c2)
     if r1 == r2:  # pairs
-        if r1 >= 9:
+        if r1 >= PAIR_PREMIUM_MIN_RANK:
             return 4  # JJ+
-        if r1 == 8:
+        if r1 == PAIR_STRONG_RANK:
             return 3  # TT
-        if r1 >= 4:
+        if r1 >= PAIR_PLAYABLE_MIN_RANK:
             return 2  # 66-99
         return 1  # 22-55
     hi, lo = max(r1, r2), min(r1, r2)
@@ -65,7 +104,7 @@ def preflop_tier(c1: int, c2: int) -> int:
     return 0
 
 
-# ---------- styles and difficulties ----------
+# ================= styles and difficulties =================
 
 @dataclass(frozen=True)
 class BotStyle:
@@ -136,10 +175,10 @@ class Bot:
     def _playable(self, tier: int, pos: float) -> bool:
         """Whether the hand is worth entering: tier + position + style tightness
         (facing-a-raise decisions are handled by fold_to_raise)."""
-        threshold = 1.2 + self.style.tightness * 1.2
+        threshold = OPEN_THRESHOLD_BASE + self.style.tightness * OPEN_TIGHTNESS_WEIGHT
         if pos > 0.5:
-            threshold -= 0.5
-        return tier + 0.5 >= threshold
+            threshold -= POSITION_LATE_BONUS
+        return tier + TIER_MARGIN >= threshold
 
     def _preflop(self, idx: int, legal, hand) -> tuple:
         p = hand.players[idx]
@@ -151,7 +190,9 @@ class Bot:
             if self._playable(tier, pos):
                 if legal.can_raise:
                     # Premium hands almost always raise; otherwise scale by aggression
-                    prob = 0.95 if tier == 4 else self.style.aggression * 0.5
+                    prob = PREMIUM_RAISE_PROB if tier == 4 else (
+                        self.style.aggression * AGGRESSION_RAISE_SCALE
+                    )
                     if self.rng.random() < prob:
                         return self._raise_action(legal, hand)
             return ("check",)
@@ -159,24 +200,24 @@ class Bot:
         # Facing a bet
         if not self._playable(tier, pos):
             # Occasional bluff-call, otherwise fold
-            if self.rng.random() < self.style.bluff * 0.5:
+            if self.rng.random() < self.style.bluff * BLUFF_CALL_PROB_SCALE:
                 return ("call",)
             return ("fold",)
         # Playable hand facing a bet: non-premium hands may fold per fold_to_raise
         if tier < 4:
-            fold_prob = self.style.fold_to_raise * (0.7 if tier < 3 else 0.2)
-            if self.rng.random() < fold_prob:
+            fold_weight = FOLD_MARGINAL_WEAK if tier < 3 else FOLD_MARGINAL_STRONG
+            if self.rng.random() < self.style.fold_to_raise * fold_weight:
                 return ("fold",)
         # 3-bet: premium hands almost always; strong hands scale by aggression
         if legal.can_raise and (
             tier >= 4
-            or (tier == 3 and self.rng.random() < self.style.aggression * 0.6)
+            or (tier == 3 and self.rng.random() < self.style.aggression * THREE_BET_STRONG_SCALE)
         ):
             return self._raise_action(legal, hand)
         return ("call",)
 
     def _raise_action(self, legal, hand) -> tuple:
-        """Sizes a raise/bet relative to the pot (0.5~1.5x, scaled by aggression).
+        """Sizes a raise/bet relative to the pot.
 
         Real bets are typically a fraction of the pot; sizing from the stack
         would produce absurd overbets (many times the pot).
@@ -184,9 +225,9 @@ class Bot:
         if not legal.can_raise:
             return ("call",)
         pot = hand.pot()
-        fraction = 0.5 + self.rng.random() * 0.5          # 0.5 ~ 1.0x pot
+        fraction = BET_POT_MIN + self.rng.random() * BET_POT_RANDOM  # 0.5~1.0x pot
         if self.style.aggression > 0.5:
-            fraction += self.rng.random() * 0.5           # aggressive: up to 1.5x
+            fraction += self.rng.random() * AGGRESSIVE_BET_EXTRA     # up to 1.5x
         increment = int(pot * fraction)
         target = hand.current_bet + increment
         target = max(target, legal.min_raise_to)
@@ -207,13 +248,16 @@ class Bot:
 
         if legal.to_call <= 0:
             # Free: value bet / semi-bluff continuation bet / bluff
-            value_threshold = 0.52 + (1 - self.style.aggression) * 0.25
+            value_threshold = (
+                VALUE_THRESHOLD_BASE
+                + (1 - self.style.aggression) * VALUE_AGGRESSION_WEIGHT
+            )
             if equity > value_threshold:
                 if legal.can_raise:
                     return self._raise_action(legal, hand)
                 return ("check",)
-            if legal.can_raise and equity > 0.38 and (
-                self.rng.random() < self.style.aggression * 0.5
+            if legal.can_raise and equity > SEMI_BLUFF_MIN_EQUITY and (
+                self.rng.random() < self.style.aggression * SEMI_BLUFF_PROB_SCALE
             ):
                 return self._raise_action(legal, hand)  # semi-bluff / continuation bet
             if legal.can_raise and self.rng.random() < self.style.bluff:
@@ -221,13 +265,13 @@ class Bot:
             return ("check",)
 
         pot_odds = legal.to_call / (pot + legal.to_call) if pot + legal.to_call else 1.0
-        if equity >= pot_odds + 0.28 and legal.can_raise and (
+        if equity >= pot_odds + RAISE_EQUITY_EDGE and legal.can_raise and (
             self.rng.random() < self.style.aggression
         ):
             return self._raise_action(legal, hand)
-        if equity >= pot_odds - 0.05:
+        if equity >= pot_odds - CALL_POT_ODDS_MARGIN:
             return ("call",)
-        if self.rng.random() < self.style.bluff * 0.3:
+        if self.rng.random() < self.style.bluff * BLUFF_CALL_POSTFLOP:
             return ("call",)
         return ("fold",)
 
