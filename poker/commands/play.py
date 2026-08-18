@@ -115,6 +115,14 @@ def play_session(cfg: Config, record_path: str | None = None) -> None:
                             console.clear()  # fixed layout in interactive mode
                         print_view(hand, hand_no, console, hud_text=hero_hud_text(hand, cfg),
                                    action_text="Your turn", acting_idx=0)
+
+                        def redraw() -> None:
+                            console.clear()
+                            print_view(hand, hand_no, console,
+                                       hud_text=hero_hud_text(hand, cfg),
+                                       action_text="Your turn", acting_idx=0)
+
+                        return human_decision(idx, legal, hand, redraw)
                     return human_decision(idx, legal, hand)
                 action = bot_by_idx[idx].act(idx, legal, hand)
                 emit(f"  {_format_action(idx, action, legal, hand)}")

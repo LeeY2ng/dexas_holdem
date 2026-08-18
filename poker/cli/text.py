@@ -104,11 +104,15 @@ def parse_input(text: str, legal) -> tuple:
     raise ValueError(f"cannot parse: {text!r}")
 
 
-def human_decision(idx: int, legal, hand) -> tuple:
-    """Gets the player's action: arrow-key menu widget on a terminal, plain input otherwise."""
+def human_decision(idx: int, legal, hand, redraw=None) -> tuple:
+    """Gets the player's action: arrow-key menu widget on a terminal, plain input otherwise.
+
+    redraw: callback that re-renders the table (used to clear the quit box
+    after cancelling it from the menu).
+    """
     p = hand.players[idx]
     if _HAS_TTY and sys.stdin.isatty():
-        return ActionMenu(idx, legal, hand, p).run()
+        return ActionMenu(idx, legal, hand, p, redraw).run()
     return _text_decision(idx, legal, hand)
 
 
@@ -282,11 +286,12 @@ class ActionMenu:
     very same line — it never jumps to the next line.
     """
 
-    def __init__(self, idx: int, legal, hand, p) -> None:
+    def __init__(self, idx: int, legal, hand, p, redraw=None) -> None:
         self.idx = idx
         self.legal = legal
         self.hand = hand
         self.p = p
+        self.redraw = redraw  # callback to redraw the table after cancel
         self.options: list[tuple[str, str]] = []
         if legal.can_fold:
             self.options.append(("fold", "fold"))
@@ -323,10 +328,21 @@ class ActionMenu:
                         continue
                     return ("raise_to", amount)
                 return (kind,)
-            elif key in ("q", "Q"):
-                _restore_cursor()
-                print()
-                raise SystemExit(0)
+            elif key == "ESC":
+                # Unified exit: same confirmation box as during AI actions.
+                fd = sys.stdin.fileno()
+                old = termios.tcgetattr(fd)
+                try:
+                    tty.setraw(fd)
+                    choice = show_quit_box()
+                finally:
+                    termios.tcsetattr(fd, termios.TCSADRAIN, old)
+                if choice == "quit":
+                    _restore_cursor()
+                    print()
+                    raise SystemExit(0)
+                if self.redraw is not None:
+                    self.redraw()  # clear the box, restore the table
 
     def _draw_menu(self, sel: int) -> None:
         line = "  ".join(

@@ -87,7 +87,7 @@ python3 -m poker config --init
 |---|---|
 | `←` / `→` | 选择行动（fold / check / call / raise / all-in） |
 | `Enter` | 确认所选行动 |
-| `q` | 退出（已录制的对局会保存） |
+| `Esc` | 呼出退出确认框（`← →` 选择 quit/continue，`Enter` 确认，`Esc` 关闭） |
 
 选择 `raise` 后按 `Enter` 会弹出金额输入框：输入数字、`退格` 删除、`Enter` 确认、`Esc` 取消返回菜单。非法金额会提示后重新输入。
 
