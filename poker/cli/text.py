@@ -239,10 +239,11 @@ def show_quit_box() -> str:
 
     sel = 0  # 0 = quit (default), 1 = continue
     while True:
+        # content row is 24 chars wide: "   quit      continue   "
         if sel == 0:
-            row = f"│   \x1b[7mquit\x1b[0m      continue    │"
+            row = "│   \x1b[7mquit\x1b[0m      continue   │"
         else:
-            row = f"│   quit      \x1b[7mcontinue\x1b[0m    │"
+            row = "│   quit      \x1b[7mcontinue\x1b[0m   │"
         sys.stdout.write(f"\x1b[{y + 4};{x + 1}H" + row)
         sys.stdout.flush()
         key = _read_key_raw(fd)
