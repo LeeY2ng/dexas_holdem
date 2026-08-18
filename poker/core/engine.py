@@ -93,6 +93,7 @@ class Hand:
     big_blind: int = 2
     button_pos: int = 0
     decision_fn: callable = field(default=lambda idx, legal, hand: ("check",))
+    on_action: callable | None = None  # called after each action is applied
     rng: random.Random | None = None
     deck: list[int] | None = None
 
@@ -332,6 +333,8 @@ class Hand:
         else:
             raise IllegalAction(f"unknown action: {action!r}")
         self._emit_action(idx, action)
+        if self.on_action is not None:
+            self.on_action(idx, action, self)
 
     def _emit_action(self, idx: int, action: tuple) -> None:
         p = self.players[idx]

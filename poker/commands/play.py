@@ -8,6 +8,7 @@ Falls back to plain text rendering when Rich is unavailable.
 from __future__ import annotations
 
 import random
+import time
 from dataclasses import replace
 
 from ..ai.bot import Bot
@@ -119,6 +120,15 @@ def play_session(cfg: Config, record_path: str | None = None) -> None:
                 emit(f"  {_format_action(idx, action, legal, hand)}")
                 return action
 
+            def on_action(idx: int, action: tuple, hand: Hand) -> None:
+                """After an AI action: redraw the table so the human sees it happen."""
+                if idx == 0 or not RICH:
+                    return  # human actions are driven by the prompt; text fallback skips
+                if console.is_terminal:
+                    console.clear()
+                    print_view(hand, hand_no, console, hud_text=hero_hud_text(hand, cfg))
+                    time.sleep(0.45)
+
             snapshot = [
                 type("P", (), {"name": p.name, "is_human": p.is_human,
                                "stack_before": p.stack})()
@@ -130,6 +140,7 @@ def play_session(cfg: Config, record_path: str | None = None) -> None:
                 big_blind=cfg.big_blind,
                 button_pos=button,
                 decision_fn=decide,
+                on_action=on_action,
                 rng=rng,
             )
             current_hand = hand
@@ -158,6 +169,8 @@ def play_session(cfg: Config, record_path: str | None = None) -> None:
                 else:
                     emit("No showdown: " + ", ".join(f"{p.name} won ${p.won}" for p in shown))
                 emit("Chips: " + "  ".join(f"{p.name} ${p.stack}" for p in players))
+                if console.is_terminal:
+                    input("  [Enter] next hand...")  # let the human read the result
             else:  # pragma: no cover
                 show_showdown(hand, players)
                 show_stacks(players)
