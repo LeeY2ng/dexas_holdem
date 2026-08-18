@@ -24,7 +24,7 @@ STRAIGHT_FLUSH = 8
 
 CATEGORY_NAMES = {
     STRAIGHT_FLUSH: "Straight Flush",
-    QUADS: "Four of a Kind",
+    QUADS: "Quad",
     FULL_HOUSE: "Full House",
     FLUSH: "Flush",
     STRAIGHT: "Straight",
@@ -60,7 +60,7 @@ def evaluate(cards: list[int]) -> Eval:
     - Trip: (trip rank, 2 kickers desc)
     - Straight / Straight Flush: (top rank,)
     - Full House: (trip rank, pair rank)
-    - Four of a Kind: (quad rank, kicker)
+    - Quad: (quad rank, kicker)
     """
     n = len(cards)
     if not (5 <= n <= 7):
