@@ -132,8 +132,6 @@ class Hand:
     def play(self) -> list[Player]:
         self._start_hand()
         self._emit_street()
-        if self._hand_over():
-            return self._finish_no_showdown()
         self._betting_round(self._first_to_act_preflop())
         if self._hand_over():
             return self._finish_no_showdown()
