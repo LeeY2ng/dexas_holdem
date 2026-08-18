@@ -127,7 +127,7 @@ def play_session(cfg: Config, record_path: str | None = None) -> None:
                 if console.is_terminal:
                     console.clear()
                     print_view(hand, hand_no, console, hud_text=hero_hud_text(hand, cfg))
-                    time.sleep(3.0)
+                    time.sleep(2.0)
 
             snapshot = [
                 type("P", (), {"name": p.name, "is_human": p.is_human,
