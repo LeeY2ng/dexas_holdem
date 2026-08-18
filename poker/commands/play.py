@@ -114,19 +114,22 @@ def play_session(cfg: Config, record_path: str | None = None) -> None:
                     if RICH:
                         if console.is_terminal:
                             console.clear()  # fixed layout in interactive mode
-                        print_view(hand, hand_no, console, hud_text=hero_hud_text(hand, cfg))
+                        print_view(hand, hand_no, console, hud_text=hero_hud_text(hand, cfg),
+                                   action_text="Your turn", acting_idx=0)
                     return human_decision(idx, legal, hand)
                 action = bot_by_idx[idx].act(idx, legal, hand)
                 emit(f"  {_format_action(idx, action, legal, hand)}")
                 return action
 
             def on_action(idx: int, action: tuple, hand: Hand) -> None:
-                """After an AI action: redraw the table so the human sees it happen."""
+                """After an AI action: redraw with a banner so the human sees it happen."""
                 if idx == 0 or not RICH:
                     return  # human actions are driven by the prompt; text fallback skips
                 if console.is_terminal:
                     console.clear()
-                    print_view(hand, hand_no, console, hud_text=hero_hud_text(hand, cfg))
+                    action_text = hand.hand_log[-1] if hand.hand_log else ""
+                    print_view(hand, hand_no, console, hud_text=hero_hud_text(hand, cfg),
+                               action_text=action_text, acting_idx=idx)
                     time.sleep(2.0)
 
             snapshot = [

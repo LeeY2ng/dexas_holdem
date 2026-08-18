@@ -142,11 +142,15 @@ def _your_hand_area(hand) -> Table:
     return row
 
 
-def _player_card(p, markers: str) -> Text:
+def _player_card(p, markers: str, acting: bool = False) -> Text:
     """One vertical player card: name/markers, chips, bet/state."""
     t = Text()
     name_line = f"{p.name} {markers}".strip()
-    t.append(name_line + "\n", style="bold")
+    if acting:
+        name_line = "▶ " + name_line
+        t.append(name_line + "\n", style="bold reverse yellow")
+    else:
+        t.append(name_line + "\n", style="bold")
     t.append(f"${p.stack}\n")
     state = _state_text(p)
     if p.all_in:
@@ -158,12 +162,15 @@ def _player_card(p, markers: str) -> Text:
     return t
 
 
-def _player_row(hand, indices: list[int]) -> Table:
+def _player_row(hand, indices: list[int], acting_idx: int | None = None) -> Table:
     """One horizontal row of player cards (columns equally split)."""
     row = Table.grid(padding=(0, 1), expand=True)
     for _ in indices:
         row.add_column(ratio=1, justify="center")
-    cards = [_player_card(hand.players[i], _state_markers(hand, i)) for i in indices]
+    cards = [
+        _player_card(hand.players[i], _state_markers(hand, i), acting=(i == acting_idx))
+        for i in indices
+    ]
     row.add_row(*cards)
     return row
 
@@ -178,8 +185,15 @@ def _split_seats(hand) -> tuple[list[int], list[int]]:
     return top, bottom
 
 
-def _table_side(hand, hand_no: int, hud_text: str | None) -> Panel:
-    """The left, fixed-layout table panel."""
+def _table_side(
+    hand, hand_no: int, hud_text: str | None,
+    action_text: str | None = None, acting_idx: int | None = None,
+) -> Panel:
+    """The left, fixed-layout table panel.
+
+    action_text: a banner line showing who is acting / what was done.
+    acting_idx: player whose card gets highlighted.
+    """
     street = STREET_NAMES.get(hand.street, "?")
 
     header = Text(
@@ -190,7 +204,7 @@ def _table_side(hand, hand_no: int, hud_text: str | None) -> Panel:
     top, bottom = _split_seats(hand)
     center = Group(
         Text(""),
-        _player_row(hand, top),
+        _player_row(hand, top, acting_idx),
         Text(""),
         Text("BOARD", style="bold cyan"),
         _board_area(hand),
@@ -205,11 +219,16 @@ def _table_side(hand, hand_no: int, hud_text: str | None) -> Panel:
         Text("YOUR HAND", style="bold cyan"),
         _your_hand_area(hand),
         Text(""),
-        _player_row(hand, bottom),
+        _player_row(hand, bottom, acting_idx),
         Text(""),
     )
 
     parts: list = [header, center]
+    if action_text:
+        parts.insert(
+            0, Text.assemble(Text("▶ ", style="bold"),
+                             Text(action_text, style="bold reverse yellow"))
+        )
     if hud_text:
         parts.append(Text.assemble("Odds: ", Text(hud_text, style="bold yellow")))
     return Panel(Group(*parts), title="Table", border_style="green", padding=(0, 1))
@@ -223,10 +242,11 @@ def _log_side(hand, log_tail: int) -> Panel:
 
 
 def render_view(
-    hand, hand_no: int, log_tail: int = LOG_TAIL_DEFAULT, hud_text: str | None = None
+    hand, hand_no: int, log_tail: int = LOG_TAIL_DEFAULT, hud_text: str | None = None,
+    action_text: str | None = None, acting_idx: int | None = None,
 ) -> Panel:
     """Renders the split view: fixed table on the left, log on the right."""
-    left = _table_side(hand, hand_no, hud_text)
+    left = _table_side(hand, hand_no, hud_text, action_text, acting_idx)
     right = _log_side(hand, log_tail)
 
     grid = Table.grid(expand=True)
@@ -243,5 +263,9 @@ def print_view(
     console: Console | None = None,
     log_tail: int = LOG_TAIL_DEFAULT,
     hud_text: str | None = None,
+    action_text: str | None = None,
+    acting_idx: int | None = None,
 ) -> None:
-    (console or Console()).print(render_view(hand, hand_no, log_tail, hud_text))
+    (console or Console()).print(
+        render_view(hand, hand_no, log_tail, hud_text, action_text, acting_idx)
+    )
