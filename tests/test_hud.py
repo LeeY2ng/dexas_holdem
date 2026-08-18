@@ -60,3 +60,23 @@ def test_render_view_includes_hud():
     assert "Odds" in out
     assert "84.0%" in out
     assert "BOARD" in out and "Pot:" in out
+
+
+def test_hand_hint_postflop():
+    """翻牌后：显示当前能凑出的最佳牌型。"""
+    from poker.cli.render import _hand_hint
+
+    hand = _mid_hand(street=1, board_cards=["2s", "3c", "4d"])
+    text = _hand_hint(hand).plain
+    assert text.startswith("Best: ")
+    assert "One Pair" in text  # AA + 低公共牌 = 一对 A
+
+
+def test_hand_hint_preflop():
+    """翻牌前：显示底牌特征（口袋对/同花/非同花）。"""
+    from poker.cli.render import _hand_hint
+
+    hand = _mid_hand(street=0)  # AA
+    text = _hand_hint(hand).plain
+    assert text.startswith("Hand: ")
+    assert "Pocket pair" in text

@@ -19,8 +19,9 @@ from rich.panel import Panel
 from rich.table import Table
 from rich.text import Text
 
-from ..core.cards import card_str, suit_of
+from ..core.cards import card_str, rank_of, suit_of
 from ..core.engine import STREET_NAMES
+from ..core.evaluator import evaluate, hand_name
 
 _RED_SUITS = {1, 2}  # hearts, diamonds
 
@@ -126,6 +127,28 @@ def _state_text(p) -> str:
     return "-"
 
 
+def _hand_hint(hand) -> Text | None:
+    """Best hand you can currently make with your hole cards and the board.
+
+    Preflop (no board) there is no 5-card hand yet, so show the starting-hand
+    character instead (pocket pair / suited / offsuit).
+    """
+    me = next((p for p in hand.players if p.is_human), None)
+    if me is None or me.folded or not me.hole:
+        return None
+    if hand.board:
+        ev = evaluate(me.hole + hand.board)
+        return Text.assemble("Best: ", Text(hand_name(ev), style="bold yellow"))
+    c1, c2 = me.hole
+    if rank_of(c1) == rank_of(c2):
+        desc = f"Pocket pair ({card_str(c1)[0]}s)"
+    elif suit_of(c1) == suit_of(c2):
+        desc = f"Suited {card_str(c1)[0]}-{card_str(c2)[0]}"
+    else:
+        desc = f"Offsuit {card_str(c1)[0]}-{card_str(c2)[0]}"
+    return Text.assemble("Hand: ", Text(desc, style="bold yellow"))
+
+
 def _your_hand_area(hand) -> Table:
     """Your two hole cards as big cards (same style as the board)."""
     row = Table.grid(padding=(0, 1))
@@ -218,6 +241,7 @@ def _table_side(
         Text(""),
         Text("YOUR HAND", style="bold cyan"),
         _your_hand_area(hand),
+        _hand_hint(hand) if _hand_hint(hand) is not None else Text(""),
         Text(""),
         _player_row(hand, bottom, acting_idx),
         Text(""),
