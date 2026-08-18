@@ -8,8 +8,11 @@ and scripting keep working unchanged.
 
 from __future__ import annotations
 
+import fcntl
+import os
 import select
 import sys
+import time
 
 from ..core.cards import cards_str
 from ..core.engine import STREET_NAMES
@@ -129,51 +132,126 @@ def _text_decision(idx: int, legal, hand) -> tuple:
 
 # ---------- interactive menu (arrow keys) ----------
 
+def _read_key_raw(fd: int) -> str:
+    """Reads one key assuming the terminal is already in raw mode."""
+    ch = os.read(fd, 1).decode()
+    if ch == "\x1b":
+        # Arrow keys arrive as ESC [ A/B/C/D in one burst, so the tail is
+        # already queued. Read it non-blocking: if nothing is there it was
+        # a lone Esc and must not swallow the next key.
+        flags = fcntl.fcntl(fd, fcntl.F_GETFL)
+        fcntl.fcntl(fd, fcntl.F_SETFL, flags | os.O_NONBLOCK)
+        try:
+            seq = ""
+            for _ in range(2):
+                try:
+                    seq += os.read(fd, 1).decode()
+                except (BlockingIOError, OSError):
+                    break
+        finally:
+            fcntl.fcntl(fd, fcntl.F_SETFL, flags)
+        if seq == "[A":
+            return "UP"
+        if seq == "[B":
+            return "DOWN"
+        if seq == "[C":
+            return "RIGHT"
+        if seq == "[D":
+            return "LEFT"
+        return "ESC"
+    if ch in ("\r", "\n"):
+        return "ENTER"
+    if ch in ("\x7f", "\b"):
+        return "BACKSPACE"
+    return ch
+
+
 def _get_key() -> str:
     """Reads one key from stdin in raw mode; returns a name or a single char.
 
     Uses unbuffered os.read: a buffered file object would pre-read the arrow
     sequence tail into its own buffer, hiding it from the follow-up reads.
     """
-    import fcntl
-    import os
-
     fd = sys.stdin.fileno()
     old = termios.tcgetattr(fd)
     try:
         tty.setraw(fd)
-        ch = os.read(fd, 1).decode()
-        if ch == "\x1b":
-            # Arrow keys arrive as ESC [ A/B/C/D in one burst, so the tail is
-            # already queued. Read it non-blocking: if nothing is there it was
-            # a lone Esc and must not swallow the next key.
-            flags = fcntl.fcntl(fd, fcntl.F_GETFL)
-            fcntl.fcntl(fd, fcntl.F_SETFL, flags | os.O_NONBLOCK)
-            try:
-                seq = ""
-                for _ in range(2):
-                    try:
-                        seq += os.read(fd, 1).decode()
-                    except (BlockingIOError, OSError):
-                        break
-            finally:
-                fcntl.fcntl(fd, fcntl.F_SETFL, flags)
-            if seq == "[A":
-                return "UP"
-            if seq == "[B":
-                return "DOWN"
-            if seq == "[C":
-                return "RIGHT"
-            if seq == "[D":
-                return "LEFT"
-            return "ESC"
-        if ch in ("\r", "\n"):
-            return "ENTER"
-        if ch in ("\x7f", "\b"):
-            return "BACKSPACE"
-        return ch
+        return _read_key_raw(fd)
     finally:
         termios.tcsetattr(fd, termios.TCSADRAIN, old)
+
+
+def _pause_with_esc(seconds: float, on_escape) -> None:
+    """Pauses for `seconds` while listening for Esc.
+
+    The terminal stays in raw mode for the whole pause so a lone Esc is
+    readable; on_escape() is invoked when Esc is pressed (it may raise
+    SystemExit to quit, or return to continue). Returns early after a
+    cancelled confirmation.
+    """
+    fd = sys.stdin.fileno()
+    old = termios.tcgetattr(fd)
+    try:
+        tty.setraw(fd)
+        deadline = time.time() + seconds
+        while True:
+            remaining = deadline - time.time()
+            if remaining <= 0:
+                break
+            r, _, _ = select.select([fd], [], [], min(remaining, 0.2))
+            if not r:
+                continue
+            key = _read_key_raw(fd)
+            if key == "ESC":
+                on_escape()  # may raise SystemExit (quit) or return (cancel)
+                break  # stop the pause after a cancelled confirmation
+    finally:
+        termios.tcsetattr(fd, termios.TCSADRAIN, old)
+
+
+def show_quit_box() -> str:
+    """Draws a centered quit-confirmation box; returns 'quit' or 'cancel'.
+
+    Two options side by side, chosen with Left/Right, confirmed with Enter.
+    The terminal is expected to be in raw mode (called from _pause_with_esc).
+    """
+    try:
+        cols, rows = os.get_terminal_size()
+    except OSError:  # pragma: no cover
+        cols, rows = 80, 24
+    box = [
+        "╭────────────────────────╮",
+        "│                        │",
+        "│     Quit the game?     │",
+        "│                        │",
+        "│                        │",  # options row (drawn dynamically)
+        "│                        │",
+        "╰────────────────────────╯",
+    ]
+    width = max(len(line) for line in box)
+    x = max((cols - width) // 2, 0)
+    y = max((rows - len(box)) // 2, 0)
+    fd = sys.stdin.fileno()
+    for i, line in enumerate(box):
+        if i != 4:  # options row drawn separately
+            sys.stdout.write(f"\x1b[{y + i};{x + 1}H{line}")
+    sys.stdout.flush()
+
+    sel = 0  # 0 = quit (default), 1 = continue
+    while True:
+        if sel == 0:
+            row = f"│   \x1b[7mquit\x1b[0m      continue    │"
+        else:
+            row = f"│   quit      \x1b[7mcontinue\x1b[0m    │"
+        sys.stdout.write(f"\x1b[{y + 4};{x + 1}H" + row)
+        sys.stdout.flush()
+        key = _read_key_raw(fd)
+        if key in ("LEFT", "RIGHT"):
+            sel = 1 - sel
+        elif key == "ENTER":
+            return "quit" if sel == 0 else "cancel"
+        elif key in ("ESC", "q", "Q"):
+            return "cancel"
 
 
 def _render_line(text: str, show_cursor: bool = False) -> None:

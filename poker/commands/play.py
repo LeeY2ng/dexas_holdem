@@ -8,7 +8,6 @@ Falls back to plain text rendering when Rich is unavailable.
 from __future__ import annotations
 
 import random
-import time
 from dataclasses import replace
 
 from ..ai.bot import Bot
@@ -130,7 +129,20 @@ def play_session(cfg: Config, record_path: str | None = None) -> None:
                     action_text = hand.hand_log[-1] if hand.hand_log else ""
                     print_view(hand, hand_no, console, hud_text=hero_hud_text(hand, cfg),
                                action_text=action_text, acting_idx=idx)
-                    time.sleep(2.0)
+
+                    from ..cli.text import _pause_with_esc, _restore_cursor, show_quit_box
+
+                    def on_escape() -> None:
+                        if show_quit_box() == "quit":
+                            _restore_cursor()
+                            raise SystemExit(0)
+                        # cancelled: redraw the table to clear the box
+                        console.clear()
+                        print_view(hand, hand_no, console,
+                                   hud_text=hero_hud_text(hand, cfg),
+                                   action_text=action_text, acting_idx=idx)
+
+                    _pause_with_esc(2.0, on_escape)
 
             snapshot = [
                 type("P", (), {"name": p.name, "is_human": p.is_human,
