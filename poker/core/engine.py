@@ -20,6 +20,7 @@ Illegal actions raise IllegalAction.
 from __future__ import annotations
 
 import random
+from collections.abc import Callable
 from dataclasses import dataclass, field
 
 from .cards import deal, new_deck, shuffle
@@ -92,8 +93,10 @@ class Hand:
     small_blind: int = 1
     big_blind: int = 2
     button_pos: int = 0
-    decision_fn: callable = field(default=lambda idx, legal, hand: ("check",))
-    on_action: callable | None = None  # called after each action is applied
+    decision_fn: Callable[[int, LegalActions, "Hand"], tuple] = field(
+        default=lambda idx, legal, hand: ("check",)
+    )
+    on_action: Callable[[int, tuple, "Hand"], None] | None = None  # after each action
     rng: random.Random | None = None
     deck: list[int] | None = None
 
@@ -463,7 +466,7 @@ class Hand:
 
 def simulate_hand(
     stacks: list[int],
-    decision_fn: callable,
+    decision_fn: Callable[[int, LegalActions, Hand], tuple],
     small_blind: int = 1,
     big_blind: int = 2,
     names: list[str] | None = None,
