@@ -97,20 +97,14 @@ def _board_area(hand) -> Table:
 
 
 def _state_markers(hand, idx: int) -> str:
-    n = hand.n
     marks = []
     if idx == hand.button_pos:
         marks.append("BTN")
-    if hand.n == 2:
-        if idx == hand.button_pos:
-            marks.append("SB")
-        elif idx == (hand.button_pos + 1) % n:
-            marks.append("BB")
-    else:
-        if idx == (hand.button_pos + 1) % n:
-            marks.append("SB")
-        elif idx == (hand.button_pos + 2) % n:
-            marks.append("BB")
+    sb, bb = hand.blind_positions()
+    if idx == sb:
+        marks.append("SB")
+    elif idx == bb:
+        marks.append("BB")
     return ",".join(marks) if marks else ""
 
 

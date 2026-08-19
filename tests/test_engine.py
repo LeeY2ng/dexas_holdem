@@ -311,8 +311,26 @@ def test_busted_player_auto_folds_next_hand():
             assert p.folded  # busted players auto-fold
 
 
-def test_dead_bb_blind_becomes_current_bet():
-    """Busted BB (dead blind): the SB's bet becomes the current bet; check is legal."""
+def test_blind_positions_skip_busted_seats():
+    """Blinds are assigned among alive players only; busted seats are skipped."""
+    # 3-handed, seat 1 busted: survivors A(btn? no, btn=2) C(btn) and A -> heads-up
+    players = make_players([100, 0, 100], ["A", "B", "C"])
+    hand = Hand(players=players, small_blind=1, big_blind=2, button_pos=2)
+    assert hand.blind_positions() == (2, 0)  # C (button) is SB, A is BB
+
+    # 4-handed, seat 1 busted, button=0: SB=seat2, BB=seat3
+    players = make_players([100, 0, 100, 100], ["A", "B", "C", "D"])
+    hand = Hand(players=players, small_blind=1, big_blind=2, button_pos=0)
+    assert hand.blind_positions() == (2, 3)
+
+    # 4-handed, BB seat (seat 2) busted: BB skips to the next alive seat
+    players = make_players([100, 100, 0, 100], ["A", "B", "C", "D"])
+    hand = Hand(players=players, small_blind=1, big_blind=2, button_pos=0)
+    assert hand.blind_positions() == (1, 3)  # B is SB, C busted, D is BB
+
+
+def test_three_handed_one_busts_goes_heads_up():
+    """3-handed, one player busts: the two survivors play heads-up blinds."""
     players = make_players([100, 0, 100], ["A", "B", "C"])
     deck = build_deck(
         {0: [parse_card("As"), parse_card("Kd")],
@@ -322,13 +340,12 @@ def test_dead_bb_blind_becomes_current_bet():
     )
 
     def fn(i, legal, hand):
-        if i == 2:
-            return ("call",)   # UTG limps to the SB
-        if i == 0:
-            return ("check",)  # SB can check
-        return ("fold",)
+        return ("call",)
 
-    run_hand(players, fn, deck, button=2)  # B is at the BB seat and is busted
+    hand = run_hand(players, fn, deck, button=2)  # C is button
+    # Heads-up: C (button) pays SB, A pays BB; B (busted) pays nothing
+    assert any("C SB 1" in line and "A BB 2" in line for line in hand.hand_log)
+    assert players[1].total_committed == 0
     assert sum(p.stack for p in players) == 200
 
 

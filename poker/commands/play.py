@@ -181,6 +181,8 @@ def play_session(cfg: Config, record_path: str | None = None) -> None:
                 )
             )
             button = (button + 1) % len(players)
+            while players[button].stack <= 0:  # skip busted seats
+                button = (button + 1) % len(players)
     except SystemExit:
         # Player quit with q: record the in-progress hand (if any), then save
         if (

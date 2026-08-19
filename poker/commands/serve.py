@@ -157,6 +157,8 @@ def serve(
             hand.play()
             _broadcast_result(hand, hand_no, clients)
             button = (button + 1) % num_players
+            while players[button].stack <= 0:  # skip busted seats
+                button = (button + 1) % num_players
     finally:
         for client in clients.values():
             try:

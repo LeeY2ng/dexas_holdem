@@ -198,14 +198,41 @@ class Hand:
         )
         self.hand_log.append("Deal")
 
+    def blind_positions(self) -> tuple[int, int]:
+        """Seats of the small and big blind among the alive (stack > 0) players.
+
+        Heads-up (2 alive): the button is the small blind. Otherwise SB is the
+        first alive seat left of the button and BB the next alive one; busted
+        seats are skipped. If the button seat itself is busted, the button
+        moves to the first alive seat clockwise.
+        """
+        alive = [i for i, p in enumerate(self.players) if p.stack > 0]
+        if not alive:
+            return (-1, -1)
+        if len(alive) == 1:
+            return (alive[0], alive[0])
+        btn = self.button_pos
+        if self.players[btn].stack <= 0:
+            btn = next(
+                i for off in range(1, self.n + 1)
+                if (i := (self.button_pos + off) % self.n) in alive
+            )
+        if len(alive) == 2:
+            return (btn, next(i for i in alive if i != btn))
+        sb = next(
+            i for off in range(1, self.n + 1)
+            if (i := (btn + off) % self.n) in alive
+        )
+        bb = next(
+            i for off in range(1, self.n + 1)
+            if (i := (sb + off) % self.n) in alive
+        )
+        return (sb, bb)
+
     def _post_blinds(self) -> None:
-        if self.n == 2:
-            # Heads-up: button is the small blind, big blind is next seat
-            sb = self.players[self.button_pos]
-            bb = self.players[(self.button_pos + 1) % self.n]
-        else:
-            sb = self.players[(self.button_pos + 1) % self.n]
-            bb = self.players[(self.button_pos + 2) % self.n]
+        sb_idx, bb_idx = self.blind_positions()
+        sb = self.players[sb_idx]
+        bb = self.players[bb_idx]
         self._commit(sb, min(sb.stack, self.small_blind), acted=False)
         self._commit(bb, min(bb.stack, self.big_blind), acted=False)
         self.current_bet = max(sb.street_bet, bb.street_bet)
@@ -356,10 +383,17 @@ class Hand:
     # ---------- acting order ----------
 
     def _first_to_act_preflop(self) -> int:
-        """Preflop: UTG (left of the big blind); heads-up the button (SB) acts first."""
-        if self.n == 2:
-            return self.button_pos
-        return (self.button_pos + 3) % self.n
+        """Preflop first actor: heads-up the button (SB) acts first; otherwise
+        UTG = first alive player left of the big blind."""
+        sb_idx, bb_idx = self.blind_positions()
+        alive = [i for i, p in enumerate(self.players) if p.stack > 0]
+        if len(alive) == 2:
+            return sb_idx  # heads-up: button (SB) acts first
+        for off in range(1, self.n + 1):
+            idx = (bb_idx + off) % self.n
+            if idx in alive:
+                return idx
+        return bb_idx
 
     def _first_to_act_postflop(self) -> int:
         """Postflop: first active player left of the button."""
