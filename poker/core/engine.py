@@ -24,7 +24,7 @@ from collections.abc import Callable
 from dataclasses import dataclass, field
 
 from .cards import deal, new_deck, shuffle
-from .evaluator import evaluate, hand_name
+from .evaluator import Eval, evaluate, hand_name
 
 STREET_NAMES = {0: "Preflop", 1: "Flop", 2: "Turn", 3: "River", 4: "Showdown"}
 
@@ -47,7 +47,7 @@ class Player:
     has_acted: bool = False
     # Results
     won: int = 0
-    best_eval: tuple | None = None
+    best_eval: Eval | None = None
 
     def __post_init__(self) -> None:
         if self.stack < 0:
@@ -134,13 +134,15 @@ class Hand:
 
     def play(self) -> list[Player]:
         self._start_hand()
+        deck = self.deck
+        assert deck is not None  # _start_hand always builds/keeps a deck
         self._emit_street()
         self._betting_round(self._first_to_act_preflop())
         if self._hand_over():
             return self._finish_no_showdown()
 
         # Flop (3 cards)
-        self.board.extend(deal(self.deck, 3))
+        self.board.extend(deal(deck, 3))
         self.street = 1
         self._emit_street()
         self._betting_round(self._first_to_act_postflop())
@@ -148,7 +150,7 @@ class Hand:
             return self._finish_no_showdown()
 
         # Turn (1 card)
-        self.board.extend(deal(self.deck, 1))
+        self.board.extend(deal(deck, 1))
         self.street = 2
         self._emit_street()
         self._betting_round(self._first_to_act_postflop())
@@ -156,7 +158,7 @@ class Hand:
             return self._finish_no_showdown()
 
         # River (1 card)
-        self.board.extend(deal(self.deck, 1))
+        self.board.extend(deal(deck, 1))
         self.street = 3
         self._emit_street()
         self._betting_round(self._first_to_act_postflop())
@@ -411,7 +413,7 @@ class Hand:
         )
         self._payout()
         for p in self.players:
-            if p.won > 0:
+            if p.won > 0 and p.best_eval is not None:
                 self.hand_log.append(
                     f"{p.name} wins {p.won} with {hand_name(p.best_eval)}"
                 )
@@ -452,7 +454,10 @@ class Hand:
         return pots
 
     def _pot_winners(self, eligible: list[int]) -> list[int]:
-        best = max(self.players[i].best_eval for i in eligible)
+        best = max(
+            ev for i in eligible
+            if (ev := self.players[i].best_eval) is not None
+        )
         winners = [i for i in eligible if self.players[i].best_eval == best]
         # Left of the button first; splits odd chips in that order
         winners.sort(key=lambda i: (i - self.button_pos) % self.n)

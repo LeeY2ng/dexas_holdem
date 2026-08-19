@@ -92,10 +92,7 @@ def eval_batch_np(cards: np.ndarray) -> np.ndarray:
     flush_top5 = np.sort(flush_ranks, axis=1)[:, ::-1][:, :5]
 
     # Straight flush: straight within the flush suit
-    mask_flush = np.zeros((n, 13), dtype=bool)
-    flush_ranks_clip = np.maximum(flush_ranks, 0)
-    mask_flush[rows, flush_ranks_clip] = True
-    mask_flush &= (flush_ranks >= 0).any(axis=1)[:, None]
+    mask_flush = (flush_ranks[:, :, None] == _RANKS[None, None, :]).any(axis=1)
     flush_bits = (mask_flush * _RANK_BITS[None, :]).sum(axis=1)
     sf_hit = (flush_bits[:, None] & _STRAIGHT_BITS[None, :]) == _STRAIGHT_BITS[None, :]
     has_sf = sf_hit.any(axis=1) & flush_ok

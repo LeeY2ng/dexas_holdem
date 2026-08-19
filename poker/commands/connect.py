@@ -14,18 +14,12 @@ import argparse
 import socket
 import sys
 
+from rich.console import Console
+
+from ..cli.render import print_view
 from ..core.cards import card_str, parse_card
 from ..core.engine import Player, Hand
 from ..net import send_msg, recv_line, dict_to_legal
-
-try:
-    from rich.console import Console
-
-    from ..cli.render import print_view
-
-    RICH = True
-except ImportError:  # pragma: no cover
-    RICH = False
 
 
 def _build_hand(state: dict) -> Hand:
@@ -46,8 +40,8 @@ def _build_hand(state: dict) -> Hand:
 
 
 def connect(host: str, port: int, name: str, token: str | None = None) -> int:
-    console = Console() if RICH else None
-    emit = console.print if console else print
+    console = Console()
+    emit = console.print
 
     sock = socket.create_connection((host, port), timeout=30)
     send_msg(sock, {"type": "join", "name": name, "token": token})
@@ -79,10 +73,9 @@ def connect(host: str, port: int, name: str, token: str | None = None) -> int:
         hand.players[seat].hole = list(my_hole)
         log = state["log"]
         action_text = "Your turn" if your_turn else (log[-1] if log else "Waiting...")
-        if console is not None:
-            console.clear()
-            print_view(hand, state["hand_no"], console,
-                       action_text=action_text, acting_idx=state.get("acting"))
+        console.clear()
+        print_view(hand, state["hand_no"], console,
+                   action_text=action_text, acting_idx=state.get("acting"))
         return hand
 
     try:
@@ -97,14 +90,14 @@ def connect(host: str, port: int, name: str, token: str | None = None) -> int:
                 hand = render(msg, your_turn)
                 if your_turn:
                     legal = dict_to_legal(msg["legal"])
+                    hand_no = msg["hand_no"]
                     if sys.stdin.isatty():
                         from ..cli.text import ActionMenu
 
                         def redraw() -> None:
-                            if console is not None:
-                                console.clear()
-                                print_view(hand, msg["hand_no"], console,
-                                           action_text="Your turn", acting_idx=seat)
+                            console.clear()
+                            print_view(hand, hand_no, console,
+                                       action_text="Your turn", acting_idx=seat)
 
                         action = ActionMenu(seat, legal, hand, hand.players[seat],
                                             redraw).run()
@@ -116,17 +109,16 @@ def connect(host: str, port: int, name: str, token: str | None = None) -> int:
                         action = parse_input(text, legal)
                     send_msg(sock, {"type": "action", "action": list(action)})
             elif mtype == "result":
-                if console is not None:
-                    console.clear()
-                    if msg["showdown"]:
-                        emit(f"Showdown: Board "
-                             + (" ".join(msg["board"]) if msg["board"] else "-"))
-                        for h in msg["hands"]:
-                            emit(f"  {h['name']}: {' '.join(h['hole'])}  won ${h['won']}")
-                    else:
-                        emit("No showdown")
-                    emit("Chips: " + ", ".join(
-                        f"{c['name']} ${c['stack']}" for c in msg["chips"]))
+                console.clear()
+                if msg["showdown"]:
+                    emit(f"Showdown: Board "
+                         + (" ".join(msg["board"]) if msg["board"] else "-"))
+                    for h in msg["hands"]:
+                        emit(f"  {h['name']}: {' '.join(h['hole'])}  won ${h['won']}")
+                else:
+                    emit("No showdown")
+                emit("Chips: " + ", ".join(
+                    f"{c['name']} ${c['stack']}" for c in msg["chips"]))
             elif mtype == "error":
                 emit(f"server error: {msg.get('message')}")
                 break

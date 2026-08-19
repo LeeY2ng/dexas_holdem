@@ -2,29 +2,29 @@
 
 v0.4: config system (config.json + CLI args) + in-game live win-rate HUD.
 v1.0: --record saves the session for `poker replay`.
-Falls back to plain text rendering when Rich is unavailable.
+Rich is a hard dependency (see pyproject.toml).
 """
 
 from __future__ import annotations
 
 import random
+from collections.abc import Callable
 from dataclasses import replace
 
+from rich.console import Console
+from rich.text import Text
+
 from ..ai.bot import Bot
+from ..cli.render import cards_text, print_view
+from ..cli.text import (
+    _pause_with_esc,
+    _restore_cursor,
+    human_decision,
+    show_quit_box,
+)
 from ..config import Config
 from ..core.engine import Hand, Player
 from ..replay import make_hand_record, save_session
-
-# Renderer: prefer Rich, fall back to plain text
-try:
-    from rich.console import Console
-    from rich.text import Text
-
-    from ..cli.render import cards_text, print_view
-
-    RICH = True
-except ImportError:  # pragma: no cover
-    RICH = False
 
 
 def _format_action(idx: int, action: tuple, legal, hand) -> str:
@@ -70,19 +70,8 @@ def hero_hud_text(hand: Hand, cfg: Config) -> str | None:
 
 def play_session(cfg: Config, record_path: str | None = None) -> None:
     rng = random.Random(cfg.rng_seed)
-    console = Console() if RICH else None
-    emit = console.print if console else print
-
-    if RICH:
-        from ..cli.text import human_decision
-    else:  # pragma: no cover
-        from ..cli.text import (
-            human_decision,
-            show_hand_header,
-            show_hole_cards,
-            show_showdown,
-            show_stacks,
-        )
+    console = Console()
+    emit = console.print
 
     players = [Player(cfg.human_name, cfg.starting_stack, is_human=True)]
     bot_by_idx: dict[int, Bot] = {}
@@ -102,43 +91,40 @@ def play_session(cfg: Config, record_path: str | None = None) -> None:
 
     records: list[dict] = []
     current_hand: Hand | None = None
+    button = 0
+    hand_no = 0
+    snapshot: list | None = None
     try:
-        button = 0
-        hand_no = 0
         while sum(1 for p in players if p.stack > 0) >= 2:
             hand_no += 1
 
             def decide(idx: int, legal, hand: Hand) -> tuple:
                 if idx == 0 and players[0].is_human:
-                    if RICH:
-                        if console.is_terminal:
-                            console.clear()  # fixed layout in interactive mode
-                        print_view(hand, hand_no, console, hud_text=hero_hud_text(hand, cfg),
+                    if console.is_terminal:
+                        console.clear()  # fixed layout in interactive mode
+                    print_view(hand, hand_no, console, hud_text=hero_hud_text(hand, cfg),
+                               action_text="Your turn", acting_idx=0)
+
+                    def redraw() -> None:
+                        console.clear()
+                        print_view(hand, hand_no, console,
+                                   hud_text=hero_hud_text(hand, cfg),
                                    action_text="Your turn", acting_idx=0)
 
-                        def redraw() -> None:
-                            console.clear()
-                            print_view(hand, hand_no, console,
-                                       hud_text=hero_hud_text(hand, cfg),
-                                       action_text="Your turn", acting_idx=0)
-
-                        return human_decision(idx, legal, hand, redraw)
-                    return human_decision(idx, legal, hand)
+                    return human_decision(idx, legal, hand, redraw)
                 action = bot_by_idx[idx].act(idx, legal, hand)
                 emit(f"  {_format_action(idx, action, legal, hand)}")
                 return action
 
             def on_action(idx: int, action: tuple, hand: Hand) -> None:
                 """After an AI action: redraw with a banner so the human sees it happen."""
-                if idx == 0 or not RICH:
-                    return  # human actions are driven by the prompt; text fallback skips
+                if idx == 0:
+                    return  # human actions are driven by the prompt
                 if console.is_terminal:
                     console.clear()
                     action_text = hand.hand_log[-1] if hand.hand_log else ""
                     print_view(hand, hand_no, console, hud_text=hero_hud_text(hand, cfg),
                                action_text=action_text, acting_idx=idx)
-
-                    from ..cli.text import _pause_with_esc, _restore_cursor, show_quit_box
 
                     def on_escape() -> None:
                         if show_quit_box() == "quit":
@@ -167,36 +153,28 @@ def play_session(cfg: Config, record_path: str | None = None) -> None:
                 rng=rng,
             )
             current_hand = hand
-            if not RICH:  # pragma: no cover
-                show_hand_header(hand, hand_no)
-                if players[0].stack > 0:
-                    show_hole_cards(hand, 0)
             hand.play()
 
-            if RICH:
-                if console.is_terminal:
-                    console.clear()
-                print_view(hand, hand_no, console, log_tail=20)
-                shown = [p for p in players if p.won > 0 and not p.folded]
-                if any(p.best_eval is not None for p in players):
-                    emit(
-                        Text.assemble(
-                            "Showdown: Board ",
-                            cards_text(hand.board) if hand.board else Text("-", style="dim"),
-                        )
+            if console.is_terminal:
+                console.clear()
+            print_view(hand, hand_no, console, log_tail=20)
+            shown = [p for p in players if p.won > 0 and not p.folded]
+            if any(p.best_eval is not None for p in players):
+                emit(
+                    Text.assemble(
+                        "Showdown: Board ",
+                        cards_text(hand.board) if hand.board else Text("-", style="dim"),
                     )
-                    for p in players:
-                        if p.folded or not p.hole:
-                            continue
-                        emit(f"  {p.name}: {cards_text(p.hole)}  won ${p.won}")
-                else:
-                    emit("No showdown: " + ", ".join(f"{p.name} won ${p.won}" for p in shown))
-                emit("Chips: " + "  ".join(f"{p.name} ${p.stack}" for p in players))
-                if console.is_terminal:
-                    input("  [Enter] next hand...")  # let the human read the result
-            else:  # pragma: no cover
-                show_showdown(hand, players)
-                show_stacks(players)
+                )
+                for p in players:
+                    if p.folded or not p.hole:
+                        continue
+                    emit(f"  {p.name}: {cards_text(p.hole)}  won ${p.won}")
+            else:
+                emit("No showdown: " + ", ".join(f"{p.name} won ${p.won}" for p in shown))
+            emit("Chips: " + "  ".join(f"{p.name} ${p.stack}" for p in players))
+            if console.is_terminal:
+                input("  [Enter] next hand...")  # let the human read the result
             records.append(
                 make_hand_record(
                     hand_no, button, cfg.small_blind, cfg.big_blind, snapshot, hand.events
@@ -206,7 +184,8 @@ def play_session(cfg: Config, record_path: str | None = None) -> None:
     except SystemExit:
         # Player quit with q: record the in-progress hand (if any), then save
         if (
-            current_hand is not None
+            snapshot is not None
+            and current_hand is not None
             and current_hand.events
             and not any(r["hand_no"] == hand_no for r in records)
         ):

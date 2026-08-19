@@ -50,6 +50,14 @@ def parse_opponent(text: str) -> None | list[int] | RangeSpec:
     return parse_hand_range(t)
 
 
+def _exact_opponents(
+    opponents: list[None | list[int] | RangeSpec],
+) -> list[list[int] | None]:
+    """Exact-card opponents for the numpy path (ranges handled elsewhere)."""
+    return [None if o is None else list(o) for o in opponents
+            if not isinstance(o, RangeSpec)]
+
+
 def parse_cards_list(text: str) -> list[int]:
     """Parses a whitespace-separated card list (hero / board)."""
     cards = [parse_card(tok) for tok in text.split()]
@@ -97,7 +105,7 @@ def run_odds(
 
         result = monte_carlo_np(
             hero,
-            [None if o is None else list(o) for o in opponents],
+            _exact_opponents(opponents),
             board,
             n_sims=sims,
         )
@@ -146,7 +154,7 @@ def run_odds_range(
 
             r = monte_carlo_np(
                 list(combo),
-                [None if o is None else list(o) for o in opponents],
+                _exact_opponents(opponents),
                 board,
                 n_sims=per,
             )

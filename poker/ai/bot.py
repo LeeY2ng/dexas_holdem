@@ -284,7 +284,7 @@ class RandomBot:
         self.rng = rng or random.Random()
 
     def act(self, idx: int, legal, hand) -> tuple:
-        choices = [("fold",)]
+        choices: list[tuple[str, ...]] = [("fold",)]
         if legal.can_check:
             choices.append(("check",))
         if legal.to_call > 0:

@@ -241,7 +241,7 @@ def _table_side(
         Text(""),
         Text("YOUR HAND", style="bold cyan"),
         _your_hand_area(hand),
-        _hand_hint(hand) if _hand_hint(hand) is not None else Text(""),
+        *([hint] if (hint := _hand_hint(hand)) is not None else []),
         Text(""),
         _player_row(hand, bottom, acting_idx),
         Text(""),

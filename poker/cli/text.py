@@ -21,10 +21,11 @@ from ..core.evaluator import hand_name
 try:
     import termios
     import tty
-
-    _HAS_TTY = True
 except ImportError:  # pragma: no cover - non-Unix
-    _HAS_TTY = False
+    termios = None  # type: ignore[assignment]
+    tty = None  # type: ignore[assignment]
+
+_HAS_TTY = termios is not None
 
 
 def show_hand_header(hand, hand_no: int) -> None:
@@ -171,6 +172,7 @@ def _read_key_raw(fd: int) -> str:
 
 
 def _get_key() -> str:
+    assert termios is not None and tty is not None
     """Reads one key from stdin in raw mode; returns a name or a single char.
 
     Uses unbuffered os.read: a buffered file object would pre-read the arrow
@@ -186,6 +188,7 @@ def _get_key() -> str:
 
 
 def _pause_with_esc(seconds: float, on_escape) -> None:
+    assert termios is not None and tty is not None
     """Pauses for `seconds` while listening for Esc.
 
     The terminal stays in raw mode for the whole pause so a lone Esc is
@@ -330,6 +333,7 @@ class ActionMenu:
                 return (kind,)
             elif key == "ESC":
                 # Unified exit: same confirmation box as during AI actions.
+                assert termios is not None and tty is not None
                 fd = sys.stdin.fileno()
                 old = termios.tcgetattr(fd)
                 try:
